@@ -5,7 +5,7 @@ One elected leader orders publishes; a majority of two nodes must durably store
 an entry before it can commit. The cluster can resume service after losing any
 one broker process. Independent consumers fetch committed messages by offset.
 
-The previous fixed-leader implementation is preserved at commit `f99e414` on
+The previous fixed-leader implementation is preserved at commit `12be0ff` on
 `main`. This branch replaces its replication protocol; use **fresh broker data
 directories**. There is no automatic conversion of the old broker WALs.
 

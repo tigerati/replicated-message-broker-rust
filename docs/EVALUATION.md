@@ -20,6 +20,15 @@ This is a bounded-prefix experiment, not a random sample or full-dataset study.
 - Run start UTC: `2026-12-03T08:51:11Z`.
 - Raw summary: [retailrocket-1000-comparison.json](../results/retailrocket-1000-comparison.json).
 
+A later local history cleanup changed commit IDs without changing application
+files. The raw measurement records retain their original source hashes. Their
+equivalent cleaned revisions are:
+
+| Original measured source | Equivalent cleaned source |
+| --- | --- |
+| `a850554105c14334b855306dda18182744cec0f5` | `f54b823f76c54532f5d841ea966a8873445b3016` |
+| `f932bf1899e2bd2a258c3f1c9096d3f4fa682339` | `8d8e0d80f74b34b1c36055de954b269e8ad91318` |
+
 The dataset itself is not copied into this repository. The local source file
 contains 2,756,101 events plus its header. The benchmark uses stable source-row
 IDs and verifies the original payloads rather than synthetic fixed messages.
