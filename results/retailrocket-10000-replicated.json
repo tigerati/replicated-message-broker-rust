@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "dataset_file": "events.csv",
+  "dataset_sha256": "3745aa83238b1e6d44d8fda209807899f420084398f94ddf745f3cbcfecbf9e7",
+  "sample_rows": 10000,
+  "sample_order": "first N data rows, original file order",
+  "sample_payload_sha256": "dde725c56e36722c9ec4e507afe9738a75f890f2e03230123d44b3320a1deade",
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "rustc": "rustc 1.91.0 (f8297e351 2025-10-28)",
+  "source_commit": "f932bf1899e2bd2a258c3f1c9096d3f4fa682339",
+  "source_dirty": false,
+  "binary_sha256": "e597c0d250d70668fb6da3f502d022caa50d0e361ec6630522159f6a82d900eb",
+  "timestamp_utc": "2026-12-03T08:58:01Z",
+  "method": "single synchronous publisher, fresh directory per trial; no row warmup; monotonic wall time; no consumers during publish timing; nearest-rank percentiles; local host",
+  "trials": [
+    {
+      "nodes": 3,
+      "messages": 10000,
+      "successful_publishes": 10000,
+      "uncertain_requests": 0,
+      "publish_seconds": 951.2710428749999,
+      "publishes_per_second": 10.51225102971418,
+      "latency_ms_median": 90.88095900000326,
+      "latency_ms_p95": 125.47466700004861,
+      "latency_ms_first_100_median": 69.92758400000021,
+      "latency_ms_last_100_median": 127.40604099997199,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 10000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 42.83518454099999,
+          "restart_drain_seconds": 0.03391583299992362
+        },
+        "analytics": {
+          "initial_lag_offsets": 10000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 43.316021125000134,
+          "restart_drain_seconds": 0.03445412500013845
+        }
+      },
+      "mode": "replicated",
+      "trial": 1
+    }
+  ]
+}

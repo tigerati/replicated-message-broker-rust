@@ -269,6 +269,9 @@ CI runs formatting, Clippy, and tests on Linux.
 
 ## Reproducible evaluation
 
+See [the measured evaluation](docs/EVALUATION.md) and
+[design report](docs/DESIGN.md) for the project evidence.
+
 Build the optimized binary, then use a local Retailrocket CSV. The runner creates
 fresh broker directories and owns all processes it starts; it does not attach to
 an existing cluster. Output directories must not already exist.

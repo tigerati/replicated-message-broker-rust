@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "dataset_file": "events.csv",
+  "dataset_sha256": "3745aa83238b1e6d44d8fda209807899f420084398f94ddf745f3cbcfecbf9e7",
+  "sample_rows": 1000,
+  "sample_order": "first N data rows, original file order",
+  "sample_payload_sha256": "63550f022bb9bbcd0a750db1b8197547c87de7a694ebaa9d86784067470476c9",
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "python": "3.9.6",
+  "rustc": "rustc 1.91.0 (f8297e351 2025-10-28)",
+  "source_commit": "a850554105c14334b855306dda18182744cec0f5",
+  "source_dirty": false,
+  "binary_sha256": "e597c0d250d70668fb6da3f502d022caa50d0e361ec6630522159f6a82d900eb",
+  "timestamp_utc": "2026-12-03T08:51:11Z",
+  "method": "single synchronous publisher, fresh directory per trial; no row warmup; monotonic wall time; no consumers during publish timing; nearest-rank percentiles; local host",
+  "trials": [
+    {
+      "nodes": 1,
+      "messages": 1000,
+      "successful_publishes": 1000,
+      "uncertain_requests": 0,
+      "publish_seconds": 33.134094083,
+      "publishes_per_second": 30.180393569687684,
+      "latency_ms_median": 33.12975000000051,
+      "latency_ms_p95": 37.78104199999888,
+      "latency_ms_first_100_median": 27.8487919999999,
+      "latency_ms_last_100_median": 34.95962499999905,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.177852541,
+          "restart_drain_seconds": 0.018212916000003077
+        },
+        "analytics": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.203348042000002,
+          "restart_drain_seconds": 0.01928245799999928
+        }
+      },
+      "mode": "standalone",
+      "trial": 1
+    },
+    {
+      "nodes": 3,
+      "messages": 1000,
+      "successful_publishes": 1000,
+      "uncertain_requests": 0,
+      "publish_seconds": 76.038159292,
+      "publishes_per_second": 13.151291526663906,
+      "latency_ms_median": 75.88895800000728,
+      "latency_ms_p95": 86.34299999999939,
+      "latency_ms_first_100_median": 70.02545900000001,
+      "latency_ms_last_100_median": 76.16820900000221,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.263357583000001,
+          "restart_drain_seconds": 0.019051625000003014
+        },
+        "analytics": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.300337624999997,
+          "restart_drain_seconds": 0.019332750000003784
+        }
+      },
+      "mode": "replicated",
+      "trial": 1
+    },
+    {
+      "nodes": 3,
+      "messages": 1000,
+      "successful_publishes": 1000,
+      "uncertain_requests": 0,
+      "publish_seconds": 75.968750625,
+      "publishes_per_second": 13.163307172658929,
+      "latency_ms_median": 75.28941699999336,
+      "latency_ms_p95": 86.0066249999818,
+      "latency_ms_first_100_median": 70.97724999999855,
+      "latency_ms_last_100_median": 74.83000000001994,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.184408666999985,
+          "restart_drain_seconds": 0.0203477499999849
+        },
+        "analytics": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.208034458000014,
+          "restart_drain_seconds": 0.02070041700000047
+        }
+      },
+      "mode": "replicated",
+      "trial": 2
+    },
+    {
+      "nodes": 1,
+      "messages": 1000,
+      "successful_publishes": 1000,
+      "uncertain_requests": 0,
+      "publish_seconds": 33.690424457999995,
+      "publishes_per_second": 29.682024375995773,
+      "latency_ms_median": 33.838416999998344,
+      "latency_ms_p95": 39.986207999987755,
+      "latency_ms_first_100_median": 26.106583000000683,
+      "latency_ms_last_100_median": 35.95037499999876,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.201461166999991,
+          "restart_drain_seconds": 0.017713500000013482
+        },
+        "analytics": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.181632166000014,
+          "restart_drain_seconds": 0.019117207999983066
+        }
+      },
+      "mode": "standalone",
+      "trial": 2
+    },
+    {
+      "nodes": 1,
+      "messages": 1000,
+      "successful_publishes": 1000,
+      "uncertain_requests": 0,
+      "publish_seconds": 33.77139454199997,
+      "publishes_per_second": 29.610858940288797,
+      "latency_ms_median": 33.95995899995796,
+      "latency_ms_p95": 39.015415999983816,
+      "latency_ms_first_100_median": 26.618374999998196,
+      "latency_ms_last_100_median": 34.808042000008754,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.1780484999999885,
+          "restart_drain_seconds": 0.018365332999962902
+        },
+        "analytics": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.2279428749999965,
+          "restart_drain_seconds": 0.018550750000031258
+        }
+      },
+      "mode": "standalone",
+      "trial": 3
+    },
+    {
+      "nodes": 3,
+      "messages": 1000,
+      "successful_publishes": 1000,
+      "uncertain_requests": 0,
+      "publish_seconds": 75.561889291,
+      "publishes_per_second": 13.234184711142575,
+      "latency_ms_median": 75.76866599998766,
+      "latency_ms_p95": 85.07208300000002,
+      "latency_ms_first_100_median": 70.48762499999839,
+      "latency_ms_last_100_median": 76.23825000001716,
+      "ordered_payload_verification": true,
+      "consumers": {
+        "storage": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.189383666999959,
+          "restart_drain_seconds": 0.021526458999971965
+        },
+        "analytics": {
+          "initial_lag_offsets": 1000,
+          "final_lag_offsets": 0,
+          "catch_up_seconds": 4.219665040999985,
+          "restart_drain_seconds": 0.019463500000028944
+        }
+      },
+      "mode": "replicated",
+      "trial": 3
+    }
+  ],
+  "recovery": {
+    "initial_messages": 200,
+    "verified_messages_after_restart": 202,
+    "leader_kill_to_successful_publish_seconds": 2.4206082090000223,
+    "follower_down_publish_seconds": 0.049753083999974024,
+    "full_restart_through_verified_fetch_seconds": 0.1840728330000161,
+    "original_leader_id": 1,
+    "replacement_leader_id": 3,
+    "retry_preserved_original_offset": true
+  }
+}

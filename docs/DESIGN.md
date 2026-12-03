@@ -19,6 +19,22 @@ Clients know seed addresses and follow leader hints. The default configuration
 contains exactly three fixed voting members. Only an explicit `--standalone`
 flag permits a one-member experiment.
 
+```mermaid
+flowchart LR
+    P[CSV replay producer] --> L[Elected leader]
+    subgraph R[Three broker processes]
+        L --> F1[Follower]
+        L --> F2[Other follower]
+    end
+    L --> S[Storage consumer]
+    L --> A[Analytics consumer]
+    S --> DB[(PostgreSQL)]
+```
+
+Arrows show conceptual event flow. Consumers actively fetch batches; the broker
+does not push them. Roles change after elections, and peer RPCs also carry votes,
+heartbeats, acknowledgments, and snapshots beyond the arrows shown here.
+
 OpenRaft supplies elections, terms, replication, commitment rules, and leader
 checks. Application code supplies peer transport, durable storage, the message
 state machine, retries, and consumers. This is an application of a Raft library,
@@ -45,6 +61,8 @@ Application offsets are independent of Raft indices. Membership entries, blank
 entries, and repeated commands may occupy Raft indices without creating messages.
 Every replica derives the same application offsets by applying commands in the
 same committed order.
+This is ingestion/commit order, not sorting by the payload's historical event
+timestamp. Replay preserves CSV row order even when timestamps are out of order.
 
 The state machine also maintains an event-ID index. An identical ID/payload
 returns the original offset; a changed payload is an error. This metadata is
@@ -155,4 +173,4 @@ measures time to the next successful publish, tests follower downtime, and
 restarts all brokers. Recovery duration includes client retry and process startup
 delays, not only the internal election timer.
 
-See the accompanying evaluation results for measured values and sample limits.
+See [the evaluation results](EVALUATION.md) for measured values and sample limits.
