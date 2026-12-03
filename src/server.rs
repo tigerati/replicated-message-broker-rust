@@ -15,6 +15,7 @@ pub async fn serve(listener: TcpListener, broker: Broker) -> io::Result<()> {
     let connections = Arc::new(Semaphore::new(128));
     loop {
         let (mut stream, _) = listener.accept().await?;
+        stream.set_nodelay(true)?;
         let Ok(connection) = connections.clone().try_acquire_owned() else {
             continue;
         };

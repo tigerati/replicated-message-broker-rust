@@ -97,6 +97,7 @@ pub fn cluster_rpc(
             let result = (|| -> io::Result<Response> {
                 let duration = remaining.min(Duration::from_secs(5));
                 let mut stream = TcpStream::connect_timeout(&address, duration)?;
+                stream.set_nodelay(true)?;
                 stream.set_read_timeout(Some(duration))?;
                 stream.set_write_timeout(Some(duration))?;
                 write_frame(&mut stream, request)?;
