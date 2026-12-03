@@ -43,6 +43,12 @@ again. Initialization records all three members; an uninitialized node cannot
 accept publishes. Cluster membership changes and disk-loss replacement are not
 exposed by this application's CLI.
 
+For evaluation only, `broker --standalone` explicitly permits a one-member list.
+The default still requires three nodes. This baseline runs the same durable
+Raft storage and broker API with a quorum of one; it provides **no replica or
+failover tolerance**. Use fresh directories and never change an existing
+three-member cluster into standalone mode.
+
 ## Publish, fetch, and replay
 
 Supply all three seed addresses for client failover. A follower returns a leader
@@ -261,6 +267,52 @@ independent consumers, product-view counts after restart, and replay pacing.
 Integration tests require loopback TCP permission.
 CI runs formatting, Clippy, and tests on Linux.
 
+## Reproducible evaluation
+
+Build the optimized binary, then use a local Retailrocket CSV. The runner creates
+fresh broker directories and owns all processes it starts; it does not attach to
+an existing cluster. Output directories must not already exist.
+
+```sh
+cargo build --release --locked
+python3 scripts/evaluate.py --csv /path/to/events.csv --messages 1000 --trials 3 --recovery --output run/evaluation-comparison
+python3 scripts/evaluate.py --csv /path/to/events.csv --messages 10000 --trials 1 --modes replicated --output run/evaluation-10000
+```
+
+The first command compares one-node Raft with three-node Raft using three fresh
+trials per mode, alternating execution order. The second performs the proposed
+10,000-row bounded workload. Both preserve the first N source rows in file order.
+The report fingerprints the full CSV, sampled payloads, executable, and source
+revision; no dataset download is performed.
+
+`results.json` contains per-trial throughput, nearest-rank median/p95 publish
+latency, first/last-100 latency, and consumer catch-up observations. Each trial
+also writes an acknowledgment trace and verifies every fetched offset, ID, and
+payload. Uncertain requests are marked separately in the trace and abort that
+trial rather than being counted as successful.
+
+Publish timing uses one synchronous publisher without concurrent consumers and
+excludes startup, final replica catch-up, verification, and consumer drain.
+Throughput includes client bookkeeping and trace writes; per-request latency
+includes connection setup, redirects/retries, and the success response. Source
+event timestamps are not used as execution timestamps.
+
+After publishing, independent storage and analytics consumers drain the history.
+Their journals/checkpoints and analytics totals are verified, then reopened to
+check restart behavior. Reported lag is the **initial and final lag of these
+drain experiments**, not a continuous steady-state lag measurement. PostgreSQL
+is covered by integration tests and is not part of these throughput timings.
+
+With `--recovery`, a separate three-node experiment loads at most 200 records,
+kills the exact leader child, measures time to the next successful publish,
+checks a publish during follower downtime, and abruptly restarts all nodes.
+All acknowledged payloads and a deduplicated retry are verified afterward.
+Timing includes client retry/startup delays and is specific to the local host.
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_*.py'
+```
+
 ## Remaining scope and limits
 
 This is an educational bounded-workload implementation. The full application
@@ -270,5 +322,7 @@ or authentication. Cluster IDs and target node IDs detect misrouting, not attack
 run on a trusted local/private network. Payloads are limited to 16 KiB of JSON
 and frames to 2 MiB. Raft traffic has separate admission capacity from clients.
 
-Full-dataset evaluation, standalone-versus-replicated benchmarks, measured
-results, and the final presentation/report remain separate proposal work.
+Full-dataset streaming beyond bounded samples, performance optimization, and
+the final presentation/report remain separate proposal work. The evaluation
+runner supports measured experiments; its output should be reported with the
+sample, build, workload, and failure-model limitations above.

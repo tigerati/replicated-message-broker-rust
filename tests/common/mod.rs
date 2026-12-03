@@ -49,8 +49,12 @@ impl Drop for Cluster {
 }
 impl Cluster {
     pub fn new() -> Self {
+        Self::with_count(3)
+    }
+
+    pub fn with_count(count: usize) -> Self {
         // Reserve all three ports together before starting processes.
-        let sockets: Vec<_> = (0..3)
+        let sockets: Vec<_> = (0..count)
             .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
             .collect();
         let addresses = sockets.iter().map(|s| s.local_addr().unwrap()).collect();
@@ -58,9 +62,9 @@ impl Cluster {
         let mut cluster = Self {
             directory: Directory::new(),
             addresses,
-            nodes: vec![None, None, None],
+            nodes: (0..count).map(|_| None).collect(),
         };
-        for index in 0..3 {
+        for index in 0..count {
             cluster.start(index);
         }
         rpc(
@@ -81,24 +85,28 @@ impl Cluster {
             .map(|(i, a)| format!("{}={a}", i + 1))
             .collect::<Vec<_>>()
             .join(",");
-        let child = Command::new(env!("CARGO_BIN_EXE_rmb"))
-            .args([
-                "broker",
-                "--id",
-                &(index + 1).to_string(),
-                "--listen",
-                &self.addresses[index].to_string(),
-                "--data",
-                self.directory
-                    .0
-                    .join(format!("node{}", index + 1))
-                    .to_str()
-                    .unwrap(),
-                "--cluster",
-                "test",
-                "--members",
-                &members,
-            ])
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rmb"));
+        command.args([
+            "broker",
+            "--id",
+            &(index + 1).to_string(),
+            "--listen",
+            &self.addresses[index].to_string(),
+            "--data",
+            self.directory
+                .0
+                .join(format!("node{}", index + 1))
+                .to_str()
+                .unwrap(),
+            "--cluster",
+            "test",
+            "--members",
+            &members,
+        ]);
+        if self.nodes.len() == 1 {
+            command.arg("--standalone");
+        }
+        let child = command
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -127,7 +135,7 @@ impl Cluster {
     pub fn leader(&self) -> usize {
         let mut result = None;
         self.wait(|| {
-            result = (0..3)
+            result = (0..self.nodes.len())
                 .filter(|i| self.nodes[*i].is_some())
                 .find(|i| self.status(*i).is_some_and(|s| s["state"] == "Leader"));
             result.is_some()
@@ -139,7 +147,7 @@ impl Cluster {
     }
     pub fn all_applied(&self, count: u64) {
         self.wait(|| {
-            (0..3).all(|i| {
+            (0..self.nodes.len()).all(|i| {
                 self.status(i)
                     .is_some_and(|s| s["high_watermark"].as_u64() == Some(count))
             })

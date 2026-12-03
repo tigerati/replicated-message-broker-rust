@@ -9,7 +9,7 @@ use rmb::{
 use serde_json::Value;
 use std::{collections::BTreeMap, env, io, net::SocketAddr, path::Path, thread, time::Duration};
 
-const HELP: &str = "rmb broker --id N --listen IP:PORT --data DIR --cluster ID --members 1=IP:PORT,2=IP:PORT,3=IP:PORT
+const HELP: &str = "rmb broker --id N --listen IP:PORT --data DIR --cluster ID --members 1=IP:PORT,2=IP:PORT,3=IP:PORT [--standalone]
 rmb init --addr IP:PORT
 rmb publish --addr IP:PORT,IP:PORT,IP:PORT --id ID --json JSON
 rmb fetch --addr IP:PORT,IP:PORT,IP:PORT [--offset 0] [--limit 64]
@@ -33,7 +33,7 @@ impl Options {
             if !key.starts_with("--") {
                 return Err(invalid(format!("expected option, got {key}")));
             }
-            let value = if key == "--follow" {
+            let value = if key == "--follow" || key == "--standalone" {
                 "true".into()
             } else {
                 args.next()
@@ -97,13 +97,15 @@ fn run() -> io::Result<()> {
                 "listen address must match this node's member address",
             ));
         }
+        let standalone = options.0.remove("--standalone").is_some();
         options.finish()?;
         return tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()
             .build()?
             .block_on(async {
-                let broker = Broker::open(Path::new(&data), id, cluster, members).await?;
+                let broker =
+                    Broker::open_mode(Path::new(&data), id, cluster, members, standalone).await?;
                 let listener = tokio::net::TcpListener::bind(listen).await?;
                 eprintln!("Raft node {id} listening on {}", listener.local_addr()?);
                 server::serve(listener, broker).await

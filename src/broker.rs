@@ -26,13 +26,29 @@ impl Broker {
         cluster_id: String,
         members: BTreeMap<u64, BasicNode>,
     ) -> io::Result<Self> {
-        if cluster_id.is_empty() || id == 0 || members.len() != 3 || !members.contains_key(&id) {
+        Self::open_mode(dir, id, cluster_id, members, false).await
+    }
+
+    /// Single-node mode is an explicit evaluation baseline, not fault tolerant.
+    pub async fn open_mode(
+        dir: &Path,
+        id: u64,
+        cluster_id: String,
+        members: BTreeMap<u64, BasicNode>,
+        standalone: bool,
+    ) -> io::Result<Self> {
+        let expected = if standalone { 1 } else { 3 };
+        if cluster_id.is_empty()
+            || id == 0
+            || members.len() != expected
+            || !members.contains_key(&id)
+        {
             return Err(invalid(
-                "requires nonempty cluster ID, positive node IDs, and exactly three members including this node",
+                "requires nonempty cluster ID, positive node IDs, and exactly three members (one only with --standalone)",
             ));
         }
         let addresses: std::collections::BTreeSet<_> = members.values().map(|n| &n.addr).collect();
-        if addresses.len() != 3 {
+        if addresses.len() != expected {
             return Err(invalid("member addresses must be distinct"));
         }
         let identity = serde_json::to_string(

@@ -22,6 +22,41 @@ fn fetch() -> Request {
 }
 
 #[test]
+fn standalone_baseline_is_explicit_and_preserves_restart_semantics() {
+    let mut cluster = Cluster::with_count(1);
+    assert_eq!(cluster.request(publish("one"))["offset"], 0);
+    cluster.stop(0);
+    cluster.start(0);
+    cluster.leader();
+    assert_eq!(cluster.request(publish("one"))["duplicate"], true);
+    assert_eq!(
+        cluster.request(fetch())["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rmb"))
+        .args([
+            "broker",
+            "--id",
+            "1",
+            "--listen",
+            "127.0.0.1:1",
+            "--data",
+            cluster.directory.0.join("invalid").to_str().unwrap(),
+            "--cluster",
+            "invalid",
+            "--members",
+            "1=127.0.0.1:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exactly three members"));
+}
+
+#[test]
 fn leader_failover_follower_restart_and_full_cluster_restart_preserve_messages() {
     let mut cluster = Cluster::new();
     for i in 0..5 {
