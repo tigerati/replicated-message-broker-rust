@@ -63,8 +63,12 @@ source. A malformed row stops replay; earlier rows remain published.
 
 The full [Retailrocket dataset](https://www.kaggle.com/datasets/retailrocket/ecommerce-dataset)
 is not included or downloaded. Replay reads local files, preserves their order,
-and runs as quickly as acknowledgments allow. Configurable replay rate remains
-future work.
+and runs as quickly as acknowledgments allow by default. Add `--rate 100` for
+at most 100 new row publishes per second. The first row is immediate; later
+rows are spaced using a monotonic clock. Slow acknowledgments reduce the
+achieved rate, and delays do not cause a catch-up burst. This does not reproduce
+historical timestamp intervals or rate-limit transport retries. Rates must be
+finite, positive, and at most 1,000,000 events/second.
 
 ## Independent consumers
 
@@ -74,7 +78,10 @@ target/debug/rmb consume --addr 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003 --d
 ```
 
 Each consumer has its own local WAL and `committed.json` checkpoint. Storage mode
-prints newly journaled records; analytics reports cumulative event-type counts.
+prints newly journaled records; analytics reports cumulative `event_counts` and
+`product_view_counts`. Product keys are numeric `itemid` values rendered as
+strings, counted only for `view` events. Views lacking a numeric item ID remain
+in the event total but do not contribute to a product count.
 Restart uses complete journal records to restore progress and rebuild analytics.
 Terminal output is a convenience view, not a transactional sink: a crash can
 suppress output for a record already journaled.
@@ -84,6 +91,56 @@ failures are retried for up to 30 seconds per batch; a longer outage exits with
 an error. Rerun the consumer with its original directory to resume. The consumer
 `--source` is a user-supplied identity label; use a new source and directory for
 a different message history.
+
+### PostgreSQL storage consumer
+
+Use `--mode postgres` to insert events into a PostgreSQL database instead of the
+local storage journal. Create a dedicated demo database with your PostgreSQL
+tools and configure its connection through an environment variable:
+
+```sh
+createdb rmb_demo
+export RMB_DATABASE_URL='host=127.0.0.1 user=YOUR_POSTGRES_USER dbname=rmb_demo'
+target/debug/rmb consume --addr 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003 --data run/postgres --name postgres-storage --source demo --mode postgres --follow
+```
+
+Replace the connection configuration with your local PostgreSQL credentials.
+`--database-env NAME` selects another environment variable. Connection strings
+and passwords are not written to checkpoint identities. This implementation
+uses unencrypted local/private database connections, consistent with the demo's
+trusted-network scope.
+
+The consumer creates `public.rmb_events` if absent; its database role needs the
+appropriate schema/table privileges. Rows contain `stream_id`, `event_id`,
+`broker_offset`, the original JSON `payload`, and `inserted_at`. The primary key
+is `(stream_id,event_id)`; `(stream_id,broker_offset)` is also unique.
+`--source` supplies the stream namespace: keep it stable across restarts and
+choose a fresh value for a different broker history.
+
+Each batch is one SQL transaction with synchronous commit enabled. Only after
+that transaction commits does the consumer atomically replace its local
+`next_offset.json` checkpoint. PostgreSQL mode uses a separate directory from
+journal-based storage/analytics, and binds it to the consumer/stream/database
+identity. It does not advance a journal checkpoint before the external insert.
+
+A crash between SQL commit and checkpoint persistence repeats the batch. Existing
+IDs with identical offsets and payloads are accepted without inserting duplicate
+rows; conflicting rows cause the whole batch to roll back. A database error
+leaves the checkpoint unchanged. A checkpoint-write error stops further processing
+until restart, when the database can safely deduplicate the repeated batch.
+This is at-least-once processing with idempotent inserts, not a general
+exactly-once guarantee for external side effects. Restoring a database to an older
+backup requires coordinating the local checkpoint; database recovery is outside
+the broker's Raft recovery model.
+
+Inspect results using your PostgreSQL client:
+
+```sql
+SELECT stream_id, event_id, broker_offset, payload
+FROM public.rmb_events
+WHERE stream_id = 'demo'
+ORDER BY broker_offset;
+```
 
 ## Demonstrate failover
 
@@ -164,6 +221,7 @@ needs a separate, controlled design.
 | `server.rs` | Async sockets with separate client and peer admission limits |
 | `protocol.rs` | Framing, wire envelopes, client retries and leader discovery |
 | `client.rs`, `replay.rs` | Independent consumer journals and CSV producer |
+| `postgres_sink.rs` | Transactional database inserts followed by local checkpoint persistence |
 | `log.rs` | Checksummed append-only WAL used by consumers |
 
 The design applies GOMs networking/concurrency, RPC duplicate suppression,
@@ -181,11 +239,26 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
+The default test suite leaves database-dependent tests explicitly ignored. Run
+them against a **dedicated test database**, using connection configuration in
+`RMB_TEST_DATABASE_URL`:
+
+```sh
+cargo test --locked --test postgres_sink -- --ignored --test-threads=1
+```
+
+These tests create the application table if needed and use unique test stream
+names. They verify database deduplication, batch rollback, checkpoint-write
+failure/recovery, consumer restart, and end-to-end ingestion across leader
+failover. CI provisions PostgreSQL 16 and runs them explicitly. The local
+verification also used an isolated temporary PostgreSQL instance.
+
 Tests include OpenRaft's storage conformance suite; vote, state, and snapshot
 persistence; checksums and directory locks; wire membership serialization; and
 real three-process tests for leader failure, follower downtime, quorum loss,
 full-cluster restart, snapshot catch-up, concurrent deduplication, CSV replay,
-and independent consumers. Integration tests require loopback TCP permission.
+independent consumers, product-view counts after restart, and replay pacing.
+Integration tests require loopback TCP permission.
 CI runs formatting, Clippy, and tests on Linux.
 
 ## Remaining scope and limits
@@ -197,6 +270,5 @@ or authentication. Cluster IDs and target node IDs detect misrouting, not attack
 run on a trusted local/private network. Payloads are limited to 16 KiB of JSON
 and frames to 2 MiB. Raft traffic has separate admission capacity from clients.
 
-PostgreSQL ingestion, per-product view counts, configurable replay rate,
-standalone-versus-replicated benchmarks, measured results, and the final
-presentation/report remain separate proposal work.
+Full-dataset evaluation, standalone-versus-replicated benchmarks, measured
+results, and the final presentation/report remain separate proposal work.

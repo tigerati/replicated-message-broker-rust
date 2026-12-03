@@ -3,6 +3,20 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rmb_test
+          POSTGRES_PASSWORD: rmb_ci_only
+          POSTGRES_DB: rmb_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rmb_test -d rmb_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -11,3 +25,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: cargo test --locked --test postgres_sink -- --ignored --test-threads=1
+        env:
+          RMB_TEST_DATABASE_URL: host=localhost user=rmb_test password=rmb_ci_only dbname=rmb_test

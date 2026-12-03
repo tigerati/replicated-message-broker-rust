@@ -120,6 +120,10 @@ fn csv_consumers_validation_and_concurrent_deduplication_survive_elections() {
         analytics.analytics()["event_counts"],
         json!({"view":1,"addtocart":1,"transaction":1})
     );
+    assert_eq!(
+        analytics.analytics()["product_view_counts"],
+        json!({"355908":1})
+    );
     let workers: Vec<_> = (0..6)
         .map(|_| {
             let addresses = cluster.addresses.clone();
@@ -174,6 +178,61 @@ fn csv_consumers_validation_and_concurrent_deduplication_survive_elections() {
     assert_eq!(storage.next_offset(), 4);
     assert!(storage.poll_cluster(&cluster.addresses).unwrap().is_empty());
     assert_eq!(analytics.poll_cluster(&cluster.addresses).unwrap().len(), 1);
+    assert_eq!(
+        analytics.analytics()["product_view_counts"],
+        json!({"355908":1,"42":1})
+    );
+    drop(analytics);
+    let analytics =
+        Consumer::open(&cluster.directory.0.join("analytics"), "analytics", "test").unwrap();
+    assert_eq!(
+        analytics.analytics()["product_view_counts"],
+        json!({"355908":1,"42":1})
+    );
+}
+
+#[test]
+fn replay_cli_limits_rows_and_spaces_publish_attempts() {
+    let cluster = Cluster::new();
+    let start = std::time::Instant::now();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rmb"))
+        .args([
+            "replay",
+            "--addr",
+            &cluster
+                .addresses
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            "--csv",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/examples/events.csv"),
+            "--source",
+            "paced",
+            "--limit",
+            "2",
+            "--rate",
+            "5",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["replayed"],
+        2
+    );
+    assert_eq!(
+        cluster.request(fetch())["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]

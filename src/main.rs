@@ -2,6 +2,7 @@ use rmb::{
     broker::Broker,
     client::Consumer,
     invalid,
+    postgres_sink::PostgresConsumer,
     protocol::{Request, cluster_rpc},
     replay, server,
 };
@@ -13,11 +14,13 @@ rmb init --addr IP:PORT
 rmb publish --addr IP:PORT,IP:PORT,IP:PORT --id ID --json JSON
 rmb fetch --addr IP:PORT,IP:PORT,IP:PORT [--offset 0] [--limit 64]
 rmb status --addr IP:PORT
-rmb replay --addr IP:PORT,IP:PORT,IP:PORT --csv FILE --source DATASET_ID [--limit N]
-rmb consume --addr IP:PORT,IP:PORT,IP:PORT --data DIR --name NAME --source CLUSTER_ID [--mode storage|analytics] [--follow]
+rmb replay --addr IP:PORT,IP:PORT,IP:PORT --csv FILE --source DATASET_ID [--limit N] [--rate EVENTS_PER_SECOND]
+rmb consume --addr IP:PORT,IP:PORT,IP:PORT --data DIR --name NAME --source CLUSTER_ID [--mode storage|analytics|postgres] [--database-env RMB_DATABASE_URL] [--follow]
 
 Storage consumers print newly journaled records as JSON lines. Analytics consumers
 print cumulative event counts. Both retain their own durable journal/checkpoint.
+Postgres mode uses a local checkpoint after a database transaction; configure its
+connection using RMB_DATABASE_URL (or the environment variable named by --database-env).
 Use numeric IP addresses (for example 127.0.0.1:7000).";
 
 struct Options(BTreeMap<String, String>);
@@ -115,10 +118,15 @@ fn run() -> io::Result<()> {
         let path = options.take("--csv")?;
         let source = options.take("--source")?;
         let limit = number(&options.default("--limit", &usize::MAX.to_string()))?;
+        let rate = options
+            .0
+            .remove("--rate")
+            .map(|v| number::<f64>(&v))
+            .transpose()?;
         options.finish()?;
         println!(
             "{}",
-            serde_json::json!({"replayed":replay::replay_cluster(Path::new(&path),&addresses,&source,limit)?})
+            serde_json::json!({"replayed":replay::replay_with_rate(Path::new(&path),&addresses,&source,limit,rate)?})
         );
         return Ok(());
     }
@@ -127,11 +135,36 @@ fn run() -> io::Result<()> {
         let name = options.take("--name")?;
         let source = options.take("--source")?;
         let mode = options.default("--mode", "storage");
-        if mode != "storage" && mode != "analytics" {
-            return Err(invalid("mode must be storage or analytics"));
+        if mode != "storage" && mode != "analytics" && mode != "postgres" {
+            return Err(invalid("mode must be storage, analytics, or postgres"));
         }
         let follow = options.0.remove("--follow").is_some();
+        let database_env = if mode == "postgres" {
+            Some(options.default("--database-env", "RMB_DATABASE_URL"))
+        } else {
+            None
+        };
         options.finish()?;
+        if let Some(variable) = database_env {
+            let url=env::var(&variable).map_err(|_|invalid(format!("set environment variable {variable} with the PostgreSQL connection configuration")))?;
+            let mut consumer = PostgresConsumer::open(Path::new(&data), &name, &source, &url)?;
+            loop {
+                let count = consumer.poll(&addresses)?;
+                if count > 0 || !follow {
+                    println!(
+                        "{}",
+                        serde_json::json!({"processed":count,"next_offset":consumer.next_offset()})
+                    );
+                }
+                if count == 0 {
+                    if !follow {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+            }
+            return Ok(());
+        }
         let mut consumer = Consumer::open(Path::new(&data), &name, &source)?;
         loop {
             let records = consumer.poll_cluster(&addresses)?;
