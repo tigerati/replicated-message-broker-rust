@@ -1,7 +1,7 @@
 //! Retailrocket CSV replay. Stable IDs make repeating the same input idempotent.
 use crate::{
     invalid,
-    protocol::{Request, rpc},
+    protocol::{Request, cluster_rpc},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -18,6 +18,15 @@ struct Event {
 }
 
 pub fn replay(path: &Path, address: SocketAddr, source: &str, limit: usize) -> io::Result<usize> {
+    replay_cluster(path, &[address], source, limit)
+}
+
+pub fn replay_cluster(
+    path: &Path,
+    addresses: &[SocketAddr],
+    source: &str,
+    limit: usize,
+) -> io::Result<usize> {
     if source.is_empty() {
         return Err(invalid("source must not be empty"));
     }
@@ -30,8 +39,8 @@ pub fn replay(path: &Path, address: SocketAddr, source: &str, limit: usize) -> i
         if !matches!(event.event.as_str(), "view" | "addtocart" | "transaction") {
             return Err(invalid("unknown Retailrocket event type"));
         }
-        rpc(
-            address,
+        cluster_rpc(
+            addresses,
             &Request::Publish {
                 event_id: format!("{source}:{index}"),
                 payload: json!({"timestamp":event.timestamp,"visitorid":event.visitorid,"event":event.event,"itemid":event.itemid,"transactionid":event.transactionid}),

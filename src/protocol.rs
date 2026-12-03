@@ -1,5 +1,5 @@
 //! Wire format: a four-byte unsigned big-endian length, then UTF-8 JSON.
-use crate::{invalid, log::Record};
+use crate::invalid;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -22,18 +22,23 @@ pub enum Request {
         limit: usize,
     },
     Status,
-    Sync,
-    ReplicaStatus {
+    Initialize,
+    RaftAppend {
         cluster_id: String,
+        target: u64,
+        // Decode the Raft payload separately: serde's internally tagged enum
+        // buffer cannot decode Membership's numeric JSON map keys directly.
+        rpc: Value,
     },
-    ReplicaFetch {
+    RaftVote {
         cluster_id: String,
-        offset: u64,
-        limit: usize,
+        target: u64,
+        rpc: Value,
     },
-    ReplicaAppend {
+    RaftSnapshot {
         cluster_id: String,
-        record: Record,
+        target: u64,
+        rpc: Value,
     },
 }
 
@@ -42,6 +47,8 @@ pub enum Request {
 pub enum Response {
     Ok { data: Value },
     Error { message: String },
+    Redirect { leader: Option<SocketAddr> },
+    Unavailable { message: String },
 }
 
 impl Response {
@@ -58,8 +65,93 @@ impl Response {
         match self {
             Self::Ok { data } => Ok(data),
             Self::Error { message } => Err(io::Error::other(message)),
+            Self::Unavailable { message } => {
+                Err(io::Error::new(io::ErrorKind::WouldBlock, message))
+            }
+            Self::Redirect { leader } => {
+                Err(io::Error::other(format!("not leader; leader: {leader:?}")))
+            }
         }
     }
+}
+
+/// Retry only transient failures; a stable event ID makes ambiguous writes safe.
+pub fn cluster_rpc(
+    addresses: &[SocketAddr],
+    request: &Request,
+    timeout: Duration,
+) -> io::Result<Value> {
+    let deadline = std::time::Instant::now() + timeout;
+    if addresses.is_empty() {
+        return Err(invalid("at least one broker address is required"));
+    }
+    let mut targets = addresses.to_vec();
+    let mut last = "cluster unavailable".to_string();
+    while std::time::Instant::now() < deadline {
+        let round = targets.clone();
+        for address in round {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let result = (|| -> io::Result<Response> {
+                let duration = remaining.min(Duration::from_secs(5));
+                let mut stream = TcpStream::connect_timeout(&address, duration)?;
+                stream.set_read_timeout(Some(duration))?;
+                stream.set_write_timeout(Some(duration))?;
+                write_frame(&mut stream, request)?;
+                read_frame(&mut stream)
+            })();
+            match result {
+                Ok(Response::Ok { data }) => return Ok(data),
+                Ok(Response::Error { message }) => return Err(invalid(message)),
+                Ok(Response::Redirect { leader }) => {
+                    if let Some(leader) = leader
+                        && !targets.contains(&leader)
+                    {
+                        targets.insert(0, leader);
+                    }
+                    last = "election in progress or request sent to follower".into();
+                }
+                Ok(Response::Unavailable { message }) => last = message,
+                Err(error) => last = error.to_string(),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!(
+            "cluster request timed out: {last}; publish outcome may be unknown; retry with the same event_id"
+        ),
+    ))
+}
+
+pub async fn read_async<T: DeserializeOwned>(
+    reader: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> io::Result<T> {
+    use tokio::io::AsyncReadExt;
+    let size = reader.read_u32().await? as usize;
+    if size == 0 || size > MAX_FRAME {
+        return Err(invalid("invalid frame length"));
+    }
+    let mut data = vec![0; size];
+    reader.read_exact(&mut data).await?;
+    serde_json::from_slice(&data).map_err(|e| invalid(e.to_string()))
+}
+
+pub async fn write_async<T: Serialize>(
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    value: &T,
+) -> io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let data = serde_json::to_vec(value)?;
+    if data.len() > MAX_FRAME {
+        return Err(invalid("frame exceeds 2 MiB"));
+    }
+    writer.write_u32(data.len() as u32).await?;
+    writer.write_all(&data).await?;
+    writer.flush().await
 }
 
 pub fn write_frame<T: Serialize>(writer: &mut impl Write, value: &T) -> io::Result<()> {
@@ -97,6 +189,48 @@ pub fn rpc(address: SocketAddr, request: &Request, timeout: Duration) -> io::Res
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn raft_membership_survives_the_tagged_wire_envelope() {
+        use crate::raft_types::{Entry, TypeConfig};
+        use openraft::raft::AppendEntriesRequest;
+        use openraft::{BasicNode, CommittedLeaderId, EntryPayload, LogId, Membership, Vote};
+        use std::collections::{BTreeMap, BTreeSet};
+        let members = BTreeMap::from([
+            (1, BasicNode::new("127.0.0.1:7001")),
+            (2, BasicNode::new("127.0.0.1:7002")),
+            (3, BasicNode::new("127.0.0.1:7003")),
+        ]);
+        let append = AppendEntriesRequest::<TypeConfig> {
+            vote: Vote::new_committed(1, 1),
+            prev_log_id: None,
+            leader_commit: None,
+            entries: vec![Entry {
+                log_id: LogId::new(CommittedLeaderId::new(1, 1), 0),
+                payload: EntryPayload::Membership(Membership::new(
+                    vec![BTreeSet::from([1, 2, 3])],
+                    members,
+                )),
+            }],
+        };
+        let request = Request::RaftAppend {
+            cluster_id: "test".into(),
+            target: 2,
+            rpc: serde_json::to_value(&append).unwrap(),
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &request).unwrap();
+        let Request::RaftAppend { rpc, .. } =
+            read_frame::<Request>(&mut Cursor::new(bytes)).unwrap()
+        else {
+            panic!("wrong request")
+        };
+        let decoded: AppendEntriesRequest<TypeConfig> = serde_json::from_value(rpc).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap(),
+            serde_json::to_value(append).unwrap()
+        );
+    }
 
     #[test]
     fn rejects_oversized_header_without_reading_payload() {

@@ -3,12 +3,14 @@ name = "rmb"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "An educational fixed-leader replicated message broker"
+description = "An educational Raft-replicated message broker"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 csv = "1"
+openraft = { version = "=0.9.21", features = ["serde", "storage-v2"] }
+tokio = { version = "1", features = ["full"] }
 
 [profile.release]
 strip = true

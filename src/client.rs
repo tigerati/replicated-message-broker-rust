@@ -2,7 +2,7 @@
 use crate::{
     invalid,
     log::{Log, Record},
-    protocol::{MAX_BATCH, Request, rpc},
+    protocol::{MAX_BATCH, Request, cluster_rpc},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io, net::SocketAddr, path::Path, time::Duration};
@@ -26,9 +26,13 @@ impl Consumer {
     }
 
     pub fn poll(&mut self, address: SocketAddr) -> io::Result<Vec<Record>> {
+        self.poll_cluster(&[address])
+    }
+
+    pub fn poll_cluster(&mut self, addresses: &[SocketAddr]) -> io::Result<Vec<Record>> {
         let offset = self.next_offset();
-        let data = rpc(
-            address,
+        let data = cluster_rpc(
+            addresses,
             &Request::Fetch {
                 offset,
                 limit: MAX_BATCH,

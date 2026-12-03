@@ -1,47 +1,60 @@
-//! Bounded connection workers, one framed request per connection.
+//! Async sockets keep client requests from blocking Raft heartbeats and votes.
 use crate::{
     broker::Broker,
-    protocol::{Request, Response, read_frame, write_frame},
+    protocol::{Request, Response, read_async, write_async},
 };
-use std::{
-    io,
-    net::TcpListener,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    thread,
-    time::Duration,
-};
+use std::{io, sync::Arc, time::Duration};
+use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
 
-pub fn serve(listener: TcpListener, broker: Broker) -> io::Result<()> {
-    let broker = Arc::new(Mutex::new(broker));
-    let active = Arc::new(AtomicUsize::new(0));
-    for connection in listener.incoming() {
-        let mut stream = connection?;
-        if active.load(Ordering::SeqCst) >= 64 {
+pub async fn serve(listener: TcpListener, broker: Broker) -> io::Result<()> {
+    let broker = Arc::new(broker);
+    // Reserve independent capacity for peer traffic so waiting client writes
+    // cannot consume all workers and prevent the quorum they are waiting for.
+    let client_slots = Arc::new(Semaphore::new(64));
+    let peer_slots = Arc::new(Semaphore::new(32));
+    let connections = Arc::new(Semaphore::new(128));
+    loop {
+        let (mut stream, _) = listener.accept().await?;
+        let Ok(connection) = connections.clone().try_acquire_owned() else {
             continue;
-        }
-        active.fetch_add(1, Ordering::SeqCst);
-        let active = Arc::clone(&active);
-        let broker = Arc::clone(&broker);
-        thread::spawn(move || {
-            let _ = (|| -> io::Result<()> {
-                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-                let response = match read_frame::<Request>(&mut stream) {
-                    Ok(request) => Response::from_result(
-                        broker
-                            .lock()
-                            .map_err(|_| io::Error::other("broker lock poisoned"))?
-                            .handle(request),
-                    ),
-                    Err(error) => Response::from_result(Err(error)),
+        };
+        let broker = broker.clone();
+        let clients = client_slots.clone();
+        let peers = peer_slots.clone();
+        tokio::spawn(async move {
+            let _connection = connection;
+            let operation = async {
+                let request = read_async::<Request>(&mut stream).await?;
+                let peer = matches!(
+                    &request,
+                    Request::RaftAppend { .. }
+                        | Request::RaftVote { .. }
+                        | Request::RaftSnapshot { .. }
+                );
+                let slots = if peer { peers } else { clients };
+                let response = match slots.try_acquire_owned() {
+                    Ok(_permit) => {
+                        match timeout(Duration::from_secs(4), broker.handle(request)).await {
+                            Ok(Ok(response)) => response,
+                            Ok(Err(error)) => Response::Error {
+                                message: error.to_string(),
+                            },
+                            Err(_) => Response::Unavailable {
+                                message: "request timed out; publish outcome may be unknown".into(),
+                            },
+                        }
+                    }
+                    Err(_) => Response::Unavailable {
+                        message: "broker busy; retry later".into(),
+                    },
                 };
-                write_frame(&mut stream, &response)
-            })();
-            active.fetch_sub(1, Ordering::SeqCst);
+                write_async(&mut stream, &response).await
+            };
+            match timeout(Duration::from_secs(6), operation).await {
+                Ok(Err(error)) => eprintln!("connection error: {error}"),
+                Err(_) => eprintln!("connection timed out"),
+                _ => {}
+            }
         });
     }
-    Ok(())
 }

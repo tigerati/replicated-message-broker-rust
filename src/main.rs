@@ -1,26 +1,20 @@
 use rmb::{
-    broker::{Broker, Role},
+    broker::Broker,
     client::Consumer,
     invalid,
-    protocol::{Request, rpc},
+    protocol::{Request, cluster_rpc},
     replay, server,
 };
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    env, io,
-    net::{SocketAddr, TcpListener},
-    path::Path,
-    thread,
-    time::Duration,
-};
+use std::{collections::BTreeMap, env, io, net::SocketAddr, path::Path, thread, time::Duration};
 
-const HELP: &str = "rmb broker --role leader|backup --listen HOST:PORT --data DIR --cluster ID [--backup HOST:PORT]
-rmb publish --addr HOST:PORT --id ID --json JSON
-rmb fetch --addr HOST:PORT [--offset 0] [--limit 64]
-rmb status|sync --addr HOST:PORT
-rmb replay --addr HOST:PORT --csv FILE --source DATASET_ID [--limit N]
-rmb consume --addr HOST:PORT --data DIR --name NAME --source CLUSTER_ID [--mode storage|analytics] [--follow]
+const HELP: &str = "rmb broker --id N --listen IP:PORT --data DIR --cluster ID --members 1=IP:PORT,2=IP:PORT,3=IP:PORT
+rmb init --addr IP:PORT
+rmb publish --addr IP:PORT,IP:PORT,IP:PORT --id ID --json JSON
+rmb fetch --addr IP:PORT,IP:PORT,IP:PORT [--offset 0] [--limit 64]
+rmb status --addr IP:PORT
+rmb replay --addr IP:PORT,IP:PORT,IP:PORT --csv FILE --source DATASET_ID [--limit N]
+rmb consume --addr IP:PORT,IP:PORT,IP:PORT --data DIR --name NAME --source CLUSTER_ID [--mode storage|analytics] [--follow]
 
 Storage consumers print newly journaled records as JSON lines. Analytics consumers
 print cumulative event counts. Both retain their own durable journal/checkpoint.
@@ -76,26 +70,47 @@ fn run() -> io::Result<()> {
         return Ok(());
     }
     if command == "broker" {
-        let role = match options.take("--role")?.as_str() {
-            "leader" => Role::Leader,
-            "backup" => Role::Backup,
-            _ => return Err(invalid("role must be leader or backup")),
-        };
+        let id: u64 = number(&options.take("--id")?)?;
         let listen: SocketAddr = number(&options.take("--listen")?)?;
         let data = options.take("--data")?;
         let cluster = options.take("--cluster")?;
-        let backup = options
-            .0
-            .remove("--backup")
-            .map(|s| number(&s))
-            .transpose()?;
+        let mut members = BTreeMap::new();
+        for member in options.take("--members")?.split(',') {
+            let (node, address) = member
+                .split_once('=')
+                .ok_or_else(|| invalid("members must be ID=IP:PORT pairs"))?;
+            let node: u64 = number(node)?;
+            let address: SocketAddr = number(address)?;
+            if node == 0
+                || members
+                    .insert(node, openraft::BasicNode::new(address.to_string()))
+                    .is_some()
+            {
+                return Err(invalid("member IDs must be positive and distinct"));
+            }
+        }
+        if members.get(&id).map(|n| n.addr.as_str()) != Some(listen.to_string().as_str()) {
+            return Err(invalid(
+                "listen address must match this node's member address",
+            ));
+        }
         options.finish()?;
-        let broker = Broker::open(Path::new(&data), role, &cluster, backup)?;
-        let listener = TcpListener::bind(listen)?;
-        eprintln!("{role:?} listening on {}", listener.local_addr()?);
-        return server::serve(listener, broker);
+        return tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let broker = Broker::open(Path::new(&data), id, cluster, members).await?;
+                let listener = tokio::net::TcpListener::bind(listen).await?;
+                eprintln!("Raft node {id} listening on {}", listener.local_addr()?);
+                server::serve(listener, broker).await
+            });
     }
-    let address: SocketAddr = number(&options.take("--addr")?)?;
+    let addresses: Vec<SocketAddr> = options
+        .take("--addr")?
+        .split(',')
+        .map(number)
+        .collect::<io::Result<_>>()?;
     if command == "replay" {
         let path = options.take("--csv")?;
         let source = options.take("--source")?;
@@ -103,7 +118,7 @@ fn run() -> io::Result<()> {
         options.finish()?;
         println!(
             "{}",
-            serde_json::json!({"replayed":replay::replay(Path::new(&path),address,&source,limit)?})
+            serde_json::json!({"replayed":replay::replay_cluster(Path::new(&path),&addresses,&source,limit)?})
         );
         return Ok(());
     }
@@ -119,7 +134,7 @@ fn run() -> io::Result<()> {
         options.finish()?;
         let mut consumer = Consumer::open(Path::new(&data), &name, &source)?;
         loop {
-            let records = consumer.poll(address)?;
+            let records = consumer.poll_cluster(&addresses)?;
             for record in &records {
                 if mode == "storage" {
                     println!("{}", serde_json::to_string(record)?);
@@ -139,7 +154,7 @@ fn run() -> io::Result<()> {
     }
     let request = match command.as_str() {
         "status" => Request::Status,
-        "sync" => Request::Sync,
+        "init" => Request::Initialize,
         "publish" => Request::Publish {
             event_id: options.take("--id")?,
             payload: serde_json::from_str::<Value>(&options.take("--json")?)?,
@@ -151,7 +166,10 @@ fn run() -> io::Result<()> {
         _ => return Err(invalid(format!("unknown command: {command}\n{HELP}"))),
     };
     options.finish()?;
-    println!("{}", rpc(address, &request, Duration::from_secs(30))?);
+    println!(
+        "{}",
+        cluster_rpc(&addresses, &request, Duration::from_secs(15))?
+    );
     Ok(())
 }
 fn main() {
